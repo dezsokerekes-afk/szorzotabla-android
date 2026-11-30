@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#bc3045">
-  <title>Nyomógombos szorzótábla – Android 6.3</title>
+  <title>Nyomógombos matematikai gyakorló – 7.0.6 – mikrokapcsoló hang</title>
   <style>
     :root { color-scheme: light; --red:#bd3047; --darkred:#92273b; --cream:#fffdf3; --ink:#171717; --blue:#056eb8; }
     *,*::before,*::after {box-sizing:border-box}
@@ -95,16 +95,25 @@
       .board.full .equation {font-size:clamp(19px,1.9vw,26px);letter-spacing:-.5px;}
       .board.full .answer {font-size:clamp(38px,3.6vw,49px);}
     }
+    .operations {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-width:480px;margin:0 auto 15px;}
+    .operations .mode {min-height:46px;font-size:clamp(14px,3.8vw,17px);}
+    /* 7.0.5: mindkét művelet azonos betűméretű. Csak helyhiány esetén
+       keskenyítjük vízszintesen a műveletet, a számok magassága változatlan. */
+    .equation {transform-origin:center center;}
   </style>
 </head>
 <body>
   <main class="app">
-    <h1>Nyomógombos szorzótábla</h1>
-    <p class="help">A művelet mindig látható. A megoldás csak a gomb nyomva tartásakor jelenik meg.</p>
-    <nav class="modes" id="modes" aria-label="Szorzótábla kiválasztása"></nav>
+    <h1>Nyomógombos matematikai gyakorló</h1>
+    <p class="help" id="help">A művelet mindig látható. A megoldás csak a gomb nyomva tartásakor jelenik meg.</p>
+    <nav class="operations" id="operations" aria-label="Művelet kiválasztása">
+      <button class="mode" type="button" data-operation="mul" aria-pressed="true">Szorzás (·)</button>
+      <button class="mode" type="button" data-operation="div" aria-pressed="false">Bennfoglalás (:)</button>
+    </nav>
+    <nav class="modes" id="modes" aria-label="Tábla kiválasztása"></nav>
     <div class="tools"><label class="sound"><input type="checkbox" id="sound"> Kattanó hang</label></div>
     <h2 id="heading">5-ös szorzótábla</h2>
-    <div class="sort-controls" role="group" aria-label="Szorzások sorrendje">
+    <div class="sort-controls" role="group" aria-label="Műveletek sorrendje">
       <button class="sort-button" id="shuffle" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 6H4.2C10 6 14 18 19.5 18H22M2 18H4.2C10 18 14 6 19.5 6H22M18 2L22 6L18 10M18 14L22 18L18 22"/></svg><span>Keverés</span></button>
       <button class="sort-button secondary" id="reset" type="button"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11C3 16.3 6.9 20.5 12 20.5S21 16.6 21 11.8 17.3 3.5 12.3 3.5C8.4 3.5 5.1 5.4 3 8.7M3 3.8V9H8.2"/></svg><span>Visszaállítás</span></button>
       <span class="sort-status" id="sort-status" aria-live="polite">Eredeti sorrend</span>
@@ -119,14 +128,18 @@
   var board=document.getElementById('board');
   var modes=document.getElementById('modes');
   var heading=document.getElementById('heading');
+  var help=document.getElementById('help');
   var sound=document.getElementById('sound');
   var shuffleButton=document.getElementById('shuffle');
   var resetButton=document.getElementById('reset');
   var sortStatus=document.getElementById('sort-status');
   var boardShell=document.getElementById('board-shell');
   var currentMode=5;
+  var currentOperation='mul';
+  var operations=document.getElementById('operations');
   var items=[];
   var audioContext=null;
+  var noiseBuffer=null;
   var labels=['','1-es szorzótábla','2-es szorzótábla','3-as szorzótábla',
   '4-es szorzótábla','5-ös szorzótábla','6-os szorzótábla',
   '7-es szorzótábla','8-as szorzótábla','9-es szorzótábla','10-es szorzótábla'];
@@ -139,6 +152,11 @@
       var AudioCtx=window.AudioContext||window.webkitAudioContext;
       if(!AudioCtx)return;
       if(!audioContext)audioContext=new AudioCtx();
+      if(!noiseBuffer){
+        noiseBuffer=audioContext.createBuffer(1,Math.ceil(audioContext.sampleRate*.2),audioContext.sampleRate);
+        var data=noiseBuffer.getChannelData(0);
+        for(var i=0;i<data.length;i++)data[i]=Math.random()*2-1;
+      }
       if(audioContext.state==='suspended')audioContext.resume();
     }catch(ignore){}
   }
@@ -146,36 +164,31 @@
     if(!sound.checked)return;
     try{
       prepareAudio();
-      if(!audioContext)return;
-      var oscillator=audioContext.createOscillator();
-      var gain=audioContext.createGain();
-      var t=audioContext.currentTime;
+      if(!audioContext||!noiseBuffer)return;
+      // A hangtesztelő „Mikrokapcsoló” presetje, 100%-os hangerőn.
+      var t=audioContext.currentTime+.005;
+      var n=audioContext.createBufferSource(),f=audioContext.createBiquadFilter(),ng=audioContext.createGain();
+      n.buffer=noiseBuffer;
+      f.type='highpass'; f.frequency.value=2400; f.Q.value=.8;
+      ng.gain.setValueAtTime(.27,t);
+      ng.gain.exponentialRampToValueAtTime(.0001,t+.012);
+      n.connect(f);f.connect(ng);ng.connect(audioContext.destination);
+      n.start(t);n.stop(t+.012);
+      n.onended=function(){n.disconnect();f.disconnect();ng.disconnect();};
+      var oscillator=audioContext.createOscillator(),gain=audioContext.createGain();
       oscillator.type='triangle';
-      oscillator.frequency.setValueAtTime(660,t);
-      oscillator.frequency.exponentialRampToValueAtTime(190,t+.038);
-      gain.gain.setValueAtTime(.12,t);
-      gain.gain.exponentialRampToValueAtTime(.001,t+.042);
+      oscillator.frequency.setValueAtTime(1700,t);
+      oscillator.frequency.exponentialRampToValueAtTime(850,t+.015);
+      gain.gain.setValueAtTime(.0001,t);
+      gain.gain.linearRampToValueAtTime(.075,t+.001);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+.015);
       oscillator.connect(gain);gain.connect(audioContext.destination);
-      oscillator.start(t); oscillator.stop(t+.045);
+      oscillator.start(t);oscillator.stop(t+.017);
+      oscillator.onended=function(){oscillator.disconnect();gain.disconnect();};
     } catch(ignore){}
   }
-  // Globális görgetésfigyelés és többujjas érintés tiltása.
+  // Egyszerre egy aktív érintést kezelünk. A görgetés azonnal megszakítja.
   var activeCancel=null;
-  var activeTouch=null;
-  var multiTouchInProgress=false;
-  var lastScrollAt=-100000;
-  window.addEventListener('touchstart',function(e){
-    if(e.touches.length>1){multiTouchInProgress=true;releaseAll();}
-  },{passive:true});
-  window.addEventListener('touchmove',function(e){
-    if(e.touches.length>1){multiTouchInProgress=true;releaseAll();return;}
-    if(activeTouch && e.touches.length===1)
-      activeTouch.move(e.touches[0].clientX,e.touches[0].clientY);
-  },{passive:true});
-  window.addEventListener('touchend',function(e){
-    if(e.touches.length===0)multiTouchInProgress=false;
-  },{passive:true});
-  window.addEventListener('touchcancel',function(){multiTouchInProgress=false;releaseAll();},{passive:true});
   function releaseAll(){
     if(activeCancel)activeCancel();
     var pressed=board.querySelectorAll('.tile.pressed');
@@ -184,95 +197,74 @@
   function makeTile(first,second){
     var tile=document.createElement('button');
     tile.type='button';tile.className='tile';
-    tile.setAttribute('aria-label',first+' szor '+second+'. Tartsd nyomva a megoldásért.');
+    var division=currentOperation==='div';
+    var left=division?first*second:first;
+    var right=division?first:second;
+    var solution=division?second:first*second;
+    var equationLabel=left+(division?' osztva ':' szor ')+right;
+    tile.setAttribute('aria-label',equationLabel+'. Tartsd nyomva a megoldásért.');
     tile.dataset.first=String(first);tile.dataset.second=String(second);
     var cap=document.createElement('span');cap.className='cap';
     var face=document.createElement('span');face.className='face';
     var answer=document.createElement('span');answer.className='answer';
-    answer.textContent=String(first*second);answer.setAttribute('aria-hidden','true');
+    answer.textContent=String(solution);answer.setAttribute('aria-hidden','true');
     var eq=document.createElement('span');eq.className='equation';eq.setAttribute('aria-hidden','true');
-    var a=document.createElement('span');a.textContent=String(first);
-    var dot=document.createElement('span');dot.className='multiply';dot.textContent='·';
-    var b=document.createElement('span');b.textContent=String(second);
+    var a=document.createElement('span');a.textContent=String(left);
+    var dot=document.createElement('span');dot.className='multiply';dot.textContent=division?':':'·';
+    var b=document.createElement('span');b.textContent=String(right);
     eq.appendChild(a);eq.appendChild(dot);eq.appendChild(b);
     face.appendChild(answer);face.appendChild(eq);cap.appendChild(face);tile.appendChild(cap);
 
-    // Android 6.3: a görgetés és a szándékos nyomva tartás megkülönböztetése.
-    // A sima pointerdown nem gombnyomás: az érintőképernyős görgetés is így kezdődik.
-    // A tényleges lenyomást rövid, mozdulatlan érintés igazolja.
-    var TOUCH_CONFIRM_MS=95; // közel a Java-verzió azonnali érzetéhez
-    var SCROLL_SLOP_PX=12;    // a görgetés végleges felismerési küszöbe
-    var MOTION_JITTER_PX=2;   // lassú mozgás esetén újraindul a megerősítés
-    var RECENT_SCROLL_MS=160; // görgetés utáni rövid gombaktiválási zárolás
+    // A pointerdown önmagában még NEM bizonyítja a szándékos gombnyomást:
+    // Androidon a függőleges görgetés is ugyanezzel a jelzéssel kezdődik.
+    // Ezért ujjnál rövid késleltetés + mozgásfigyelés dönti el a gesztust.
+    var TOUCH_HOLD_MS=130;
+    var MOVE_LIMIT_PX=10;
     var gesture=null;
-
     function endGesture(){
       if(gesture && gesture.timer!==null)clearTimeout(gesture.timer);
       gesture=null;
       tile.classList.remove('pressed');
       if(activeCancel===endGesture)activeCancel=null;
-      if(activeTouch && activeTouch.cancel===endGesture)activeTouch=null;
-    }
-    function activate(state){
-      if(gesture!==state || state.invalid || document.hidden || state.active)return;
-      if(Math.abs(window.scrollY-state.scrollY)>1){endGesture();return;}
-      if(state.touchLike && performance.now()-lastScrollAt<RECENT_SCROLL_MS){
-        endGesture();return;
-      }
-      state.active=true;
-      tile.classList.add('pressed');
-      clickSound(); // A vizuális benyomás és a hang ugyanabban a pillanatban aktiválódik.
-    }
-    function confirmAfterStillness(state){
-      if(state.timer!==null)clearTimeout(state.timer);
-      state.timer=setTimeout(function(){
-        state.timer=null;
-        activate(state);
-      },TOUCH_CONFIRM_MS);
-    }
-    function noteMovement(x,y){
-      var state=gesture;
-      if(!state || !state.touchLike || state.invalid)return;
-      var dx=x-state.startX,dy=y-state.startY;
-      if(Math.hypot(dx,dy)>SCROLL_SLOP_PX ||
-         Math.abs(window.scrollY-state.scrollY)>1){
-        // Egyszer görgetésnek felismert érintés a felengedésig nem élesedhet újra.
-        endGesture();return;
-      }
-      if(state.active)return;
-      var jitter=Math.hypot(x-state.restX,y-state.restY);
-      if(jitter>MOTION_JITTER_PX){
-        // A lassan elinduló mozgás se váljon téves nyomva tartássá.
-        state.restX=x;state.restY=y;
-        confirmAfterStillness(state);
-      }
     }
     tile.addEventListener('pointerdown',function(e){
-      if(e.pointerType==='mouse' && e.button!==0)return;
-      if(e.isPrimary===false || multiTouchInProgress)return;
+      if(e.pointerType==='mouse'&&e.button!==0)return;
+      if(e.isPrimary===false)return; // Többujjas görgetésnél nem aktiválunk gombot.
       if(activeCancel)activeCancel();
       var touchLike=e.pointerType!=='mouse';
-      if(touchLike && performance.now()-lastScrollAt<RECENT_SCROLL_MS)return;
-      prepareAudio(); // Böngésző/WebView hangengedély feloldása, hang még nincs.
+      // A görgető érintés hang nélkül marad, de a hangrendszer használható lesz.
+      prepareAudio();
       var state={id:e.pointerId,startX:e.clientX,startY:e.clientY,
-        restX:e.clientX,restY:e.clientY,scrollY:window.scrollY,
-        touchLike:touchLike,timer:null,active:false,invalid:false};
+                 scrollY:window.scrollY, timer:null, active:false};
       gesture=state;
       activeCancel=endGesture;
       if(touchLike){
-        activeTouch={cancel:endGesture,move:noteMovement};
-        confirmAfterStillness(state);
+        state.timer=setTimeout(function(){
+          state.timer=null;
+          if(gesture!==state || document.hidden)return;
+          if(Math.abs(window.scrollY-state.scrollY)>1){endGesture();return;}
+          state.active=true;
+          tile.classList.add('pressed');
+          clickSound(); // Hang csak az igazolt, tényleges benyomásra.
+        },TOUCH_HOLD_MS);
+        // A touch pointer capture-jét a böngésző kezeli; a görgetést nem akadályozzuk.
       } else {
-        // Számítógépes egérnél nincs várakozás, a lenyomás azonnali.
-        activate(state);
+        state.active=true;
+        tile.classList.add('pressed');
+        clickSound();
         try{tile.setPointerCapture(e.pointerId)}catch(ignore){}
       }
     });
     tile.addEventListener('pointermove',function(e){
-      if(gesture && gesture.id===e.pointerId)noteMovement(e.clientX,e.clientY);
+      if(!gesture||gesture.id!==e.pointerId)return;
+      if(Math.abs(e.clientX-gesture.startX)>MOVE_LIMIT_PX ||
+         Math.abs(e.clientY-gesture.startY)>MOVE_LIMIT_PX ||
+         Math.abs(window.scrollY-gesture.scrollY)>1){
+        endGesture(); // Nincs hang, nincs rövid eredmény-felvillanás.
+      }
     });
     tile.addEventListener('pointerup',function(e){
-      if(gesture && gesture.id===e.pointerId)endGesture();
+      if(gesture&&gesture.id===e.pointerId)endGesture();
     });
     tile.addEventListener('pointercancel',endGesture);
     tile.addEventListener('lostpointercapture',endGesture);
@@ -299,11 +291,24 @@
     }
     return result;
   }
+  function fitEquations(){
+    var equations=board.querySelectorAll('.equation');
+    for(var i=0;i<equations.length;i++){
+      var eq=equations[i], face=eq.parentElement;
+      var css=window.getComputedStyle(face);
+      var available=face.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
+      var width=eq.offsetWidth;
+      var scale=width>0&&available>0?Math.min(1,available/width):1;
+      eq.style.transform=scale<1?'scaleX('+scale+')':'';
+    }
+  }
+  window.addEventListener('resize',fitEquations);
   function renderItems(){
     releaseAll();
     var fragment=document.createDocumentFragment();
     for(var i=0;i<items.length;i++)fragment.appendChild(makeTile(items[i].a,items[i].b));
     board.replaceChildren(fragment);
+    fitEquations();
   }
   // Fisher-Yates: minden muvelet pontosan egyszer marad meg.
   function shuffleItems(){
@@ -327,7 +332,10 @@
   function switchMode(mode){
     releaseAll();
     currentMode=mode;
-    heading.textContent=mode===0?'Teljes szorzótábla (1–10)':labels[mode];
+    var tableName=currentOperation==='div'?'bennfoglalótábla':'szorzótábla';
+    help.textContent='A művelet mindig látható. A megoldás csak a gomb nyomva tartásakor jelenik meg.';
+    heading.textContent=mode===0?'Teljes '+tableName+' (1–10)':labels[mode].replace('szorzótábla',tableName);
+    board.classList.toggle('division',currentOperation==='div');
     board.classList.toggle('full',mode===0);
     boardShell.classList.toggle('full-shell',mode===0);
     var buttons=modes.querySelectorAll('.mode');
@@ -339,6 +347,18 @@
     boardShell.scrollTop=0;
     boardShell.scrollLeft=0;
     window.scrollTo(0,0);
+  }
+  var operationButtons=operations.querySelectorAll('button');
+  for(var op=0;op<operationButtons.length;op++){
+    operationButtons[op].addEventListener('click',function(){
+      var next=this.dataset.operation;
+      if(next===currentOperation)return;
+      currentOperation=next;
+      for(var i=0;i<operationButtons.length;i++){
+        operationButtons[i].setAttribute('aria-pressed',operationButtons[i].dataset.operation===next?'true':'false');
+      }
+      switchMode(currentMode);
+    });
   }
   shuffleButton.addEventListener('click',shuffleItems);
   resetButton.addEventListener('click',resetItems);
@@ -355,7 +375,7 @@
   full.addEventListener('click',function(){switchMode(0)});modes.appendChild(full);
   window.addEventListener('pointerup',releaseAll);
   window.addEventListener('pointercancel',releaseAll);
-  window.addEventListener('scroll',function(){lastScrollAt=performance.now();if(activeCancel)activeCancel()},{passive:true});
+  window.addEventListener('scroll',function(){if(activeCancel)activeCancel()},{passive:true});
   window.addEventListener('blur',releaseAll);
   document.addEventListener('visibilitychange',function(){if(document.hidden)releaseAll()});
   switchMode(5);
