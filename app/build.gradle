@@ -8,8 +8,8 @@ android {
         applicationId 'hu.szorzotabla.gyakorlo'
         minSdk 23
         targetSdk 35
-        versionCode 1
-        versionName '6.0-android.1'
+        versionCode 2
+        versionName '7.0.6'
     }
     buildTypes {
         release { minifyEnabled false }
